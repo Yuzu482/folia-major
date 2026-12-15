@@ -149,6 +149,13 @@ contextBridge.exposeInMainWorld('electron', {
     },
     setWallpaperHitRegions: (rects) => ipcRenderer.send('wallpaper-hit-regions', rects),
     setPlaybackDisplaySleepBlockingActive: (active) => ipcRenderer.invoke('playback-display-sleep-set-active', active),
+    sendNativeLyrics: process.platform === 'darwin' && process.env.FOLIA_GPUI === '1'
+        ? (frame) => ipcRenderer.send('gpui-lines', frame) : undefined,
+    onNativeLyricsActive: (callback) => {
+        const listener = (_event, active, stopped) => callback(active === true, stopped === true);
+        ipcRenderer.on('gpui-lyrics-active', listener);
+        return () => ipcRenderer.removeListener('gpui-lyrics-active', listener);
+    },
     getBackgroundThrottlingState: () => ipcRenderer.invoke('background-throttling-get'),
     onBackgroundThrottlingChanged: (callback) => {
         const listener = (_event, state) => callback(state);

@@ -11,6 +11,11 @@
 /** @type {FormalModelEntry[]} */
 export const FORMAL_MODELS = [
     {
+        module: 'native/gpui/bridge.cjs',
+        model: 'test/formal/gpuiBridge.model.test.ts',
+        invariants: '管道排空后只发送最新行，停止后不会重启窗口或再次接管画面',
+    },
+    {
         module: 'src/stores/useWallHandoffStore.ts',
         model: 'test/formal/wallHandoffStore.model.test.ts',
         invariants: '会话在就有计时器推着走、不在就没有；过期会话的回报不改状态；阶段只往前；开翻后起点不变；放着不管一定结束',

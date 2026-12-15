@@ -2601,10 +2601,12 @@ let mainWindowClickThroughUnlockHover = false;
 let mainWindowClickThroughUnlockHoverTimer = null;
 let mainWindowSkipTaskbarEnabled = false;
 let videoExportWindowRestoreState = null;
+let nativeLyricsActive = false;
 // The 后台节流 switch; refresh() wherever one of its stand-down reasons can change.
 const backgroundThrottling = createBackgroundThrottling({
   isEnabled: () => readStoredBoolean(BACKGROUND_THROTTLING_SETTING_KEY, false),
   getStandDownReason: () => {
+    if (nativeLyricsActive) return 'GPUI lyrics';
     if (isWallpaperModeEnabled()) return 'wallpaper mode';
     if (videoExportWindowRestoreState) return 'video export';
     if (obsBrowserSourceClients.size > 0) return 'OBS browser source';
@@ -6811,6 +6813,23 @@ ipcMain.on('wallpaper-hit-regions', (event, rects) => {
   macWallpaperHitRects = Array.isArray(rects) ? rects.slice(0, MAX_HIT_PANELS) : [];
   syncMacWallpaperHitPanels();
 });
+
+if (!app.isPackaged && process.platform === 'darwin' && process.env.FOLIA_GPUI === '1') {
+  const lyrics = require('../native/gpui/bridge.cjs').createBridge((active, stopped = false) => {
+    if (nativeLyricsActive !== active) {
+      nativeLyricsActive = active;
+      backgroundThrottling.refresh();
+    }
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('gpui-lyrics-active', active, stopped);
+    }
+  });
+  ipcMain.on('gpui-lines', (event, frame) => {
+    if (!isTrustedMainWindowContents(event.sender)) return;
+    lyrics.send(frame);
+  });
+  app.once('will-quit', lyrics.stop);
+}
 
 // The 后台节流 switch as the main window sees it: in force (on, not standing down), and the window
 // minimised or hidden while it is.

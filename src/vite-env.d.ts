@@ -863,6 +863,8 @@ declare global {
       onWallpaperDisplaysChanged?: (callback: (state: ElectronWallpaperDisplaysState) => void) => () => void;
       /** macOS wallpaper mode: the on-screen controls' rects (viewport CSS px), covered by click catchers so Finder and Stage Manager never see those clicks. */
       setWallpaperHitRegions?: (rects: Array<{ left: number; top: number; width: number; height: number }>) => void;
+      onNativeLyricsActive?: (callback: (active: boolean, stopped: boolean) => void) => () => void;
+      sendNativeLyrics?: (frame: unknown) => void;
       setPlaybackDisplaySleepBlockingActive: (active: boolean) => Promise<boolean>;
       /**
        * The 后台节流 switch for the main window: `active` while it is on and not standing down
