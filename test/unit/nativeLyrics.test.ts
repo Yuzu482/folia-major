@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { LyricData, SongResult } from '@/types';
-import { createNativeLyricsProjector } from '@/components/app/presentation/nativeLyrics';
+import { classicEnergy, classicWords, createNativeLyricsProjector, spectrumBars } from '@/components/app/presentation/nativeLyrics';
 
 // Check live-clock selection without starting Electron or drawing a window.
 const lyrics = {
@@ -31,4 +31,39 @@ it('refreshes subtitle selection without a line change', () => {
     expect(project(null, data, 1, 'translation')?.lines[0].translation).toBe('Hello');
     expect(project(null, data, 1, 'romanization')?.lines[0].translation).toBe('Ni hao');
     expect(project(null, data, 1, 'none')?.lines[0].translation).toBeUndefined();
+});
+
+it('preserves source timing and estimates only missing grapheme boundaries', () => {
+    const words = [
+        { text: '黎', startTime: 2, endTime: 2.1 },
+        { text: '明', startTime: 2.2, endTime: 4 },
+    ];
+    const line = { fullText: '黎明', startTime: 2, endTime: 4, words };
+    expect(classicWords(line)).toEqual(words);
+    expect(classicWords({ ...line, fullText: '🌅明', words: [] })).toEqual([
+        { text: '🌅', startTime: 2, endTime: 3 },
+        { text: '明', startTime: 3, endTime: 4 },
+    ]);
+});
+
+it('keeps peaks across the spectrum, including the final bin', () => {
+    expect(spectrumBars(new Uint8Array())).toEqual(Array(24).fill(0));
+    const bins = new Uint8Array(256);
+    bins[255] = 192;
+    expect(spectrumBars(bins)[23]).toBe(192);
+});
+
+it('preserves repeated words, punctuation, spaces and a single timed offset', () => {
+    const word = { text: 'Go', startTime: 1.2, endTime: 1.5 };
+    const line = { fullText: 'Go', startTime: 1, endTime: 2, words: [word] };
+    expect(classicWords(line)).toEqual([word]);
+    const repeated = classicWords({ ...line, fullText: 'Go  Go!', words: [word, { ...word, startTime: 1.6, endTime: 2 }] });
+    expect(repeated.map(part => part.text).join('')).toBe('Go  Go!');
+    expect(repeated[4].startTime).toBe(1.6);
+    expect(classicWords({ ...line, words: [], fullText: 'مرحبا بكم' })).toEqual([]);
+    expect(classicWords({ ...line, words: [], fullText: '声'.repeat(241) })).toEqual([]);
+});
+
+it('converts audio bytes without rescaling beat impact', () => {
+    expect(classicEnergy(255, 51, 1.5)).toEqual([1, 0.2, 1.5]);
 });

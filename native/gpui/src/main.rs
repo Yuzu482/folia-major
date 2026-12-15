@@ -1,3 +1,5 @@
+mod aurora;
+mod classic;
 use gpui::{
     App, Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px,
     rgb, size,
@@ -9,7 +11,7 @@ use std::{
 };
 
 // Playback time stays in Folia. The native compositor receives only the visible rows.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Line {
     full_text: String,
@@ -24,25 +26,42 @@ struct Frame {
     offset: i32,
     active: bool,
     lines: Vec<Line>,
+    #[serde(default)]
+    words: Vec<classic::Word>,
+    #[serde(default)]
+    time: f64,
+    #[serde(default)]
+    playing: bool,
+    #[serde(default)]
+    motion: bool,
+    #[serde(default)]
+    energy: [f32; 3],
+    #[serde(default)]
+    bars: Vec<u8>,
+    #[serde(default)]
+    scale: f32,
+    #[serde(default)]
+    weight: u16,
+    #[serde(default)]
+    subtitle_weight: u16,
+    #[serde(default)]
+    upcoming_weight: u16,
 }
 impl Frame {
     fn row(&self, delta: i32) -> Option<&Line> {
         self.lines
             .get(usize::try_from(self.offset.checked_add(delta)?).ok()?)
     }
-    fn advances(&self, previous: &Frame) -> bool {
-        self.title == previous.title
-            && self.artist == previous.artist
-            && self.anchor.checked_sub(previous.anchor) == Some(1)
-    }
 }
 
 #[derive(Default)]
 struct Lyrics {
     frame: Frame,
-    transition: Option<Instant>,
-    first_draw_pending: bool,
-    has_drawn: bool,
+    received: Option<Instant>,
+    shader: Option<aurora::Aurora>,
+    image: Option<core_video::pixel_buffer::CVPixelBuffer>,
+    pending_since: Option<Instant>,
+    reported: bool,
 }
 fn report(active: bool) {
     use std::io::Write;
@@ -55,68 +74,57 @@ impl Lyrics {
     fn receive(&mut self, frame: Frame, cx: &mut Context<Self>) {
         // Occluded windows can stop drawing. Return control immediately on empty lyrics.
         let active = !frame.lines.is_empty();
-        self.first_draw_pending = active && !self.has_drawn;
-        if !self.first_draw_pending {
-            report(active);
+        if !active {
+            self.reported = false;
+            self.image = None;
+            report(false);
+            cx.hide();
+        } else if self.frame.lines.is_empty() {
+            cx.activate(true);
         }
-        self.transition = frame.advances(&self.frame).then(Instant::now);
+        if let Some(shader) = &mut self.shader
+            && (self.frame.words != frame.words
+                || self.frame.lines != frame.lines
+                || self.frame.active != frame.active
+                || self.frame.offset != frame.offset
+                || self.frame.title != frame.title
+                || self.frame.artist != frame.artist
+                || self.frame.weight != frame.weight
+                || self.frame.subtitle_weight != frame.subtitle_weight
+                || self.frame.upcoming_weight != frame.upcoming_weight
+                || self.frame.scale != frame.scale)
+        {
+            shader.update(&frame);
+        }
+        let now = Instant::now();
+        self.received = Some(now);
+        // macOS can suspend the display link while occluded. Hand the player back
+        // to Electron until GPUI actually draws the latest pending snapshot.
+        if active {
+            let since = self.pending_since.get_or_insert(now);
+            if self.reported && now.duration_since(*since) >= Duration::from_millis(500) {
+                self.reported = false;
+                report(false);
+            }
+        } else {
+            self.pending_since = None;
+        }
         self.frame = frame;
         cx.notify();
     }
 }
 impl Render for Lyrics {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        // One byte per applied snapshot. Closed or empty views yield to the web renderer.
-        if std::mem::take(&mut self.first_draw_pending) {
-            self.has_drawn = true;
-            report(true);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = classic::draw(self, window);
+        let ready = self.image.is_some() && !self.frame.lines.is_empty();
+        if !ready && !self.frame.lines.is_empty() {
+            cx.quit();
         }
-        let phase = self
-            .transition
-            .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.24).min(1.));
-        if phase < 1. {
-            window.request_animation_frame();
+        if ready != self.reported {
+            report(ready);
+            self.reported = ready;
         }
-        let offset = 76. * (1. - phase).powi(3);
-        let mut panel = div()
-            .size_full()
-            .overflow_hidden()
-            .bg(rgb(0x101922))
-            .text_color(rgb(0xf5f1e8))
-            .px(px(48.))
-            .pt(px(32.))
-            .child(
-                div().text_sm().text_color(rgb(0x8bdfc1)).child(
-                    [self.frame.title.as_str(), self.frame.artist.as_str()]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("   /   "),
-                ),
-            );
-        let mut rows = div().mt(px(24. + offset));
-        for delta in -2..=3 {
-            let line = self.frame.row(delta);
-            let active = delta == 0 && self.frame.active;
-            let mut row = div().h(px(76.)).overflow_hidden();
-            if let Some(l) = line {
-                row = row.child(
-                    div()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .overflow_hidden()
-                        .text_size(px(if active { 30. } else { 21. }))
-                        .text_color(rgb(if active { 0xf5f1e8 } else { 0x81939e }))
-                        .child(l.full_text.clone()),
-                );
-                if active && let Some(t) = &l.translation {
-                    row = row.child(div().text_sm().text_color(rgb(0x8bdfc1)).child(t.clone()));
-                }
-            }
-            rows = rows.child(row);
-        }
-        panel = panel.child(rows);
-        panel
+        content
     }
 }
 
@@ -132,20 +140,41 @@ fn main() {
                 }
             }
         } else {
-            for i in 0..8 {
+            for tick in 0..480 {
+                let i = tick / 60;
                 let mut frame: Frame = serde_json::from_str(include_str!("../demo.json")).unwrap();
+                frame.motion = true;
+                frame.playing = true;
+                frame.scale = 1.;
+                frame.time = tick as f64 / 20.;
+                let text = &frame.lines[i as usize].full_text;
+                let d = 3. / text.chars().count() as f64;
+                frame.words = text
+                    .chars()
+                    .enumerate()
+                    .map(|(j, c)| classic::Word {
+                        text: c.to_string(),
+                        start_time: i as f64 * 3. + j as f64 * d,
+                        end_time: i as f64 * 3. + (j + 1) as f64 * d,
+                    })
+                    .collect();
                 frame.anchor = i;
                 frame.offset = i;
                 if tx.send_blocking(frame).is_err() {
                     break;
                 }
-                std::thread::sleep(Duration::from_secs(3));
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
     });
     Application::new().run(move |cx: &mut App| {
+        let Some(shader) = aurora::Aurora::new() else {
+            eprintln!("Metal surface initialization failed");
+            cx.quit();
+            return;
+        };
         cx.on_window_closed(|cx| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(840.), px(520.)), cx);
+        let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -165,7 +194,10 @@ fn main() {
                         let _ = cx.update(|cx| cx.quit());
                     })
                     .detach();
-                    Lyrics::default()
+                    Lyrics {
+                        shader: Some(shader),
+                        ..Default::default()
+                    }
                 })
             },
         )
@@ -178,16 +210,11 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
-    fn clips_and_advances() {
+    fn clips_visible_rows() {
         let mut frame: Frame = serde_json::from_str(include_str!("../demo.json")).unwrap();
         assert!(frame.row(-1).is_none());
         assert!(frame.row(0).unwrap().translation.is_some());
-        let previous: Frame = serde_json::from_str(include_str!("../demo.json")).unwrap();
-        frame.anchor = 1;
-        assert!(frame.advances(&previous));
-        frame.anchor = 7;
         frame.offset = 7;
-        assert!(!frame.advances(&previous));
         assert!(frame.row(1).is_none());
     }
 }

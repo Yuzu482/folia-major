@@ -13,3 +13,10 @@ async-channel = "2"
 
 [profile.dev]
 debug = 0
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "=0.10.0"
+core-video = { version = "0.4.3", features = ["metal"] }
+metal = "0.29"
+core-graphics = "0.24"
+core-text = "21"
