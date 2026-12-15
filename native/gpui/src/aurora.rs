@@ -19,27 +19,37 @@ use metal::{foreign_types::ForeignTypeRef, *};
 // Render into a CoreVideo surface, avoiding GPU readback and PNG encoding.
 pub struct Aurora {
     mask: Option<Buffer>,
+    embedded: bool,
     queue: CommandQueue,
     pipeline: ComputePipelineState,
     pool: CVPixelBufferPool,
     cache: CVMetalTextureCache,
 }
 impl Aurora {
-    pub fn new() -> Option<Self> {
+    pub fn new(embedded: bool) -> Option<Self> {
         let device = Device::system_default()?;
         let lib = device
             .new_library_with_source(include_str!("aurora.metal"), &CompileOptions::new())
             .map_err(|e| eprintln!("[GPUI] {e}"))
             .ok()?;
         let pipeline = device
-            .new_compute_pipeline_state_with_function(&*lib.get_function("aurora", None).ok()?)
+            .new_compute_pipeline_state_with_function(
+                &*lib
+                    .get_function(if embedded { "embedded" } else { "aurora" }, None)
+                    .ok()?,
+            )
             .ok()?;
         let attrs = CFDictionary::from_CFType_pairs(&[
             (CFString::from(Key::Width), CFNumber::from(1200).as_CFType()),
             (Key::Height.into(), CFNumber::from(800).as_CFType()),
             (
                 Key::PixelFormatType.into(),
-                CFNumber::from(FORMAT as i32).as_CFType(),
+                CFNumber::from(if embedded {
+                    core_video::pixel_buffer::kCVPixelFormatType_32BGRA
+                } else {
+                    FORMAT
+                } as i32)
+                .as_CFType(),
             ),
             (
                 Key::IOSurfaceProperties.into(),
@@ -55,6 +65,7 @@ impl Aurora {
         let cache = CVMetalTextureCache::new(None, device, None).ok()?;
         Some(Self {
             mask: None,
+            embedded,
             queue,
             pipeline,
             pool,
@@ -100,10 +111,15 @@ impl Aurora {
                 0.55 + 0.45 * fade,
             ];
         }
-        let mut bars = [0f32; 24];
+        let mut bars = [0f32; 25];
         for (d, s) in bars.iter_mut().zip(&f.bars) {
             *d = f32::from(*s) / 255.;
         }
+        bars[24] = if self.embedded && f.aspect > 0. {
+            (f.aspect / 1.5).clamp(0.1, 10.)
+        } else {
+            1.
+        };
         let image = self.pool.create_pixel_buffer().ok()?;
         let usage = MTLTextureUsage::ShaderWrite | MTLTextureUsage::ShaderRead;
         let opts = CFDictionary::from_CFType_pairs(&[(
@@ -114,10 +130,12 @@ impl Aurora {
         let encoder = cmd.new_compute_command_encoder();
         encoder.set_compute_pipeline_state(&self.pipeline);
         let mut planes = Vec::with_capacity(2);
-        for (i, format) in [MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm]
-            .into_iter()
-            .enumerate()
-        {
+        let formats: &[MTLPixelFormat] = if self.embedded {
+            &[MTLPixelFormat::BGRA8Unorm]
+        } else {
+            &[MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm]
+        };
+        for (i, &format) in formats.iter().enumerate() {
             let plane = self
                 .cache
                 .create_texture_from_image(
@@ -144,8 +162,15 @@ impl Aurora {
             std::mem::size_of_val(&poses) as u64,
             poses.as_ptr().cast(),
         );
-        encoder.set_bytes(3, 96, bars.as_ptr().cast());
-        encoder.dispatch_thread_groups(MTLSize::new(75, 50, 1), MTLSize::new(8, 8, 1));
+        encoder.set_bytes(3, 100, bars.as_ptr().cast());
+        encoder.dispatch_thread_groups(
+            if self.embedded {
+                MTLSize::new(150, 100, 1)
+            } else {
+                MTLSize::new(75, 50, 1)
+            },
+            MTLSize::new(8, 8, 1),
+        );
         encoder.end_encoding();
         cmd.commit();
         cmd.wait_until_completed();
@@ -154,7 +179,7 @@ impl Aurora {
 }
 #[test]
 fn metal_surface() {
-    let mut shader = Aurora::new().unwrap();
+    let mut shader = Aurora::new(false).unwrap();
     let f: super::Frame = serde_json::from_str(include_str!("../demo.json")).unwrap();
     shader.update(&f);
     assert!(shader.draw(&f, 1.).is_some());

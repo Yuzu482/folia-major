@@ -11,6 +11,22 @@
 /** @type {FormalModelEntry[]} */
 export const FORMAL_MODELS = [
     {
+        module: 'native/gpui/embedded.cjs',
+        model: 'test/formal/gpuiEmbedded.model.test.ts',
+        invariants: '切换场景或停止后拒绝旧纹理，至多占用三个缓冲区，停止后归还所有租用的缓冲区',
+    },
+    {
+        module: 'native/gpui/worker.cjs',
+        model: 'test/formal/gpuiEmbedded.model.test.ts',
+        invariants: '切换场景或停止后拒绝旧纹理，至多占用三个缓冲区，停止后归还所有租用的缓冲区',
+    },
+    {
+        module: 'electron/preload.cjs',
+        model: 'test/formal/gpuiEmbedded.model.test.ts',
+        invariants: '切换场景或停止后拒绝旧纹理，至多占用三个缓冲区，停止后归还所有租用的缓冲区',
+    },
+
+    {
         module: 'native/gpui/bridge.cjs',
         model: 'test/formal/gpuiBridge.model.test.ts',
         invariants: '管道排空后只发送最新行，停止后不会重启窗口或再次接管画面',

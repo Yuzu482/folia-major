@@ -12,6 +12,11 @@ float3 pixel(int2 p, constant float4 &params, device const uchar2 *mask, constan
     c+=float3(.03,.49,.44)*(.38+.4*bass+.2*beat)*(exp(-19.*a*a)+.25*exp(-510.*a*a));
     c+=float3(.43,.17,.53)*(.43+.36*voice)*exp(-17.*b*b);
     c*=.53+.47*smoothstep(0.,.45,abs(v.y-.49));
+    // Extend the background to the viewport but preserve the text's aspect ratio.
+    float aspect=bars[24];
+    float2 fit=max(float2(aspect,1./aspect),float2(1.));
+    p=int2((float2(p)+0.5-float2(600,400))*fit+float2(600,400));
+    if (p.x<0 || p.x>=1200 || p.y<0 || p.y>=800) return c;
     int ix=p.x+1200*p.y;
     int id=mask[ix].y;
     float4 w=words[id];
@@ -44,4 +49,13 @@ kernel void aurora(texture2d<float, access::write> y [[texture(0)]],
     }
     float l=dot(sum,float3(.299,.587,.114));
     uv.write(float4(.5+(sum.b-l)*.564,.5+(sum.r-l)*.713,0,1),p);
+}
+
+// Chromium imports a single BGRA IOSurface. Keep full colour resolution for text.
+kernel void embedded(texture2d<float, access::write> output [[texture(0)]],
+                     constant float4 &params [[buffer(0)]], device const uchar2 *mask [[buffer(1)]],
+                     constant float4 *words [[buffer(2)]], constant float *bars [[buffer(3)]],
+                     uint2 p [[thread_position_in_grid]]) {
+    if (p.x < output.get_width() && p.y < output.get_height())
+        output.write(float4(pixel(int2(p),params,mask,words,bars),1.),p);
 }

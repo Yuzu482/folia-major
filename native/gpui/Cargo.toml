@@ -20,3 +20,7 @@ core-video = { version = "0.4.3", features = ["metal"] }
 metal = "0.29"
 core-graphics = "0.24"
 core-text = "21"
+objc = "0.2.7"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

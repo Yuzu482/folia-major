@@ -11,7 +11,6 @@ use core_text::{
     line::CTLine,
     string_attributes::{kCTFontAttributeName, kCTForegroundColorFromContextAttributeName},
 };
-use gpui::{ObjectFit, surface};
 
 // Core Text shapes each word once per line. The Metal pass moves the resulting coverage mask.
 #[derive(Deserialize, PartialEq)]
@@ -146,38 +145,6 @@ pub fn mask(f: &Frame) -> Vec<u8> {
         dst[0] = *src;
     }
     bytes
-}
-
-pub fn draw(view: &mut Lyrics, window: &mut Window) -> gpui::Div {
-    let f = &view.frame;
-    let mut root = div()
-        .relative()
-        .size_full()
-        .overflow_hidden()
-        .bg(rgb(0x101922));
-    if f.lines.is_empty() {
-        return root;
-    }
-    let elapsed = view.received.map_or(0., |at| at.elapsed().as_secs_f64());
-    let moving = f.playing && elapsed < 0.12;
-    if moving && !f.lines.is_empty() {
-        window.request_animation_frame();
-    }
-    if (view.pending_since.is_some() || moving)
-        && let Some(shader) = &mut view.shader
-    {
-        view.pending_since = None;
-        let time = f.time + if f.playing { elapsed.min(0.08) } else { 0. };
-        view.image = shader.draw(f, time);
-    }
-    if let Some(image) = &view.image {
-        root = root.child(
-            surface(image.clone())
-                .size_full()
-                .object_fit(ObjectFit::Contain),
-        );
-    }
-    root
 }
 
 #[test]

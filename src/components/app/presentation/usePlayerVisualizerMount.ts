@@ -5,13 +5,22 @@ import { useVisualizerSettingsStore } from '@/stores/useVisualizerSettingsStore'
 import { useThemeSettingsStore } from '@/stores/useThemeSettingsStore';
 import { bass, vocal, beatImpact, spectrum } from '@/stores/motionSignals';
 import { resolveThemeFontWeight } from '@/utils/fontStacks';
-import { PlayerState, type Theme } from '@/types';
+import { useChosenScene } from '../../scenes/registry';
+import type { useVisualizerRendererModel } from '../../visualizer/useVisualizerRendererModel';
+import { PlayerState } from '@/types';
 import { classicEnergy, createNativeLyricsProjector, spectrumBars } from './nativeLyrics';
-import { readLiveLyricTime } from '../backgroundThrottling/backgroundLyricHoldStore';
+import { isBackgroundLyricHeld, readLiveLyricTime } from '../backgroundThrottling/backgroundLyricHoldStore';
 import { shouldMountPlayerVisualizer } from './playerVisualizerMount';
 
 // Keep the IPC stream self-contained so the bridge can coalesce updates. The live clock includes clip and device offsets.
-export const usePlayerVisualizerMount = (input: Parameters<typeof shouldMountPlayerVisualizer>[0], theme: Theme, subtitleTheme: Theme) => {
+export const usePlayerVisualizerMount = (input: Parameters<typeof shouldMountPlayerVisualizer>[0], model: ReturnType<typeof useVisualizerRendererModel>) => {
+    const { theme, subtitleTheme } = model;
+    const sceneChosen = Boolean(useChosenScene());
+    const mounted = shouldMountPlayerVisualizer(input);
+    const embedded = window.electron?.embeddedLyrics === true;
+    const enabled = !embedded || (mounted && !input.handoffKeepsVisualizer && !sceneChosen
+        && input.currentView === 'player' && model.mode === 'classic' && model.showText
+        && !model.hideTranslationSubtitle && !model.background.transparent);
     const stoppedRef = useRef(false);
     const subtitleWeight = resolveThemeFontWeight(subtitleTheme, 500);
     const upcomingWeight = resolveThemeFontWeight(subtitleTheme, 400);
@@ -24,11 +33,13 @@ export const usePlayerVisualizerMount = (input: Parameters<typeof shouldMountPla
         let scene: ReturnType<typeof project> = null;
         let previousTime = -1;
         let previousScale = 0;
+        let previousAspect = 0;
         let moving = false;
         let previousMotion = false;
         const sync = () => {
+            if (embedded && enabled && isBackgroundLyricHeld()) return;
             const state = usePlaybackStore.getState();
-            const classic = useVisualizerSettingsStore.getState().visualizerMode === 'classic';
+            const classic = enabled && useVisualizerSettingsStore.getState().visualizerMode === 'classic';
             const { lyricsFontScale, subtitleContentMode } = useTypographySettingsStore.getState();
             const time = readLiveLyricTime();
             const next = project(selectDisplaySong(state), classic ? selectDisplayLyrics(state) : null, time, subtitleContentMode);
@@ -36,13 +47,15 @@ export const usePlayerVisualizerMount = (input: Parameters<typeof shouldMountPla
             if (!scene || (!next && !scene.lines.length)) return;
             const motion = !useThemeSettingsStore.getState().staticMode;
             const playing = selectDisplayPlayerState(state) === PlayerState.PLAYING && motion;
-            if (!next && previousMotion === motion && moving === playing && (previousTime === time || !motion) && previousScale === lyricsFontScale) return;
+            const aspect = embedded ? window.innerWidth / Math.max(1, window.innerHeight) : 1.5;
+            if (!next && previousAspect === aspect && previousMotion === motion && moving === playing && (previousTime === time || !motion) && previousScale === lyricsFontScale) return;
+            previousAspect = aspect;
             previousMotion = motion;
             moving = playing;
             previousTime = time;
             previousScale = lyricsFontScale;
             send({
-                ...scene, weight, subtitleWeight, upcomingWeight, time, playing, motion, scale: lyricsFontScale,
+                ...scene, aspect, newScene: Boolean(next), weight, subtitleWeight, upcomingWeight, time, playing, motion, scale: lyricsFontScale,
                 energy: playing ? classicEnergy(bass.get(), vocal.get(), beatImpact.get()) : [0, 0, 0],
                 bars: playing ? spectrumBars(spectrum.get()) : [],
             });
@@ -60,6 +73,9 @@ export const usePlayerVisualizerMount = (input: Parameters<typeof shouldMountPla
             window.clearInterval(timer);
             unsubscribe?.();
         };
-    }, [weight, subtitleWeight, upcomingWeight]);
-    return shouldMountPlayerVisualizer(input) && (!active || Boolean(input.handoffKeepsVisualizer));
+    }, [embedded, enabled, weight, subtitleWeight, upcomingWeight]);
+    return {
+        showScene: mounted && (!enabled || !active || Boolean(input.handoffKeepsVisualizer)),
+        showNative: enabled && mounted && active && !input.handoffKeepsVisualizer,
+    };
 };

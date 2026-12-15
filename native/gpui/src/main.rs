@@ -1,57 +1,45 @@
-mod aurora;
-mod classic;
+use folia_gpui::{Frame, aurora, classic};
 use gpui::{
     App, Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px,
     rgb, size,
 };
-use serde::Deserialize;
+use gpui::{ObjectFit, surface};
+
 use std::{
     io::{self, BufRead},
     time::{Duration, Instant},
 };
 
-// Playback time stays in Folia. The native compositor receives only the visible rows.
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct Line {
-    full_text: String,
-    translation: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-struct Frame {
-    title: String,
-    artist: String,
-    anchor: i32,
-    offset: i32,
-    active: bool,
-    lines: Vec<Line>,
-    #[serde(default)]
-    words: Vec<classic::Word>,
-    #[serde(default)]
-    time: f64,
-    #[serde(default)]
-    playing: bool,
-    #[serde(default)]
-    motion: bool,
-    #[serde(default)]
-    energy: [f32; 3],
-    #[serde(default)]
-    bars: Vec<u8>,
-    #[serde(default)]
-    scale: f32,
-    #[serde(default)]
-    weight: u16,
-    #[serde(default)]
-    subtitle_weight: u16,
-    #[serde(default)]
-    upcoming_weight: u16,
-}
-impl Frame {
-    fn row(&self, delta: i32) -> Option<&Line> {
-        self.lines
-            .get(usize::try_from(self.offset.checked_add(delta)?).ok()?)
+fn draw(view: &mut Lyrics, window: &mut Window) -> gpui::Div {
+    let f = &view.frame;
+    let mut root = div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .bg(rgb(0x101922));
+    if f.lines.is_empty() {
+        return root;
     }
+    let elapsed = view.received.map_or(0., |at| at.elapsed().as_secs_f64());
+    let moving = f.playing && elapsed < 0.12;
+    if moving && !f.lines.is_empty() {
+        window.request_animation_frame();
+    }
+    if (view.pending_since.is_some() || moving)
+        && let Some(shader) = &mut view.shader
+    {
+        view.pending_since = None;
+        let time = f.time + if f.playing { elapsed.min(0.08) } else { 0. };
+        view.image = shader.draw(f, time);
+    }
+    if let Some(image) = &view.image {
+        root = root.child(
+            surface(image.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain),
+        );
+    }
+    root
 }
 
 #[derive(Default)]
@@ -83,16 +71,7 @@ impl Lyrics {
             cx.activate(true);
         }
         if let Some(shader) = &mut self.shader
-            && (self.frame.words != frame.words
-                || self.frame.lines != frame.lines
-                || self.frame.active != frame.active
-                || self.frame.offset != frame.offset
-                || self.frame.title != frame.title
-                || self.frame.artist != frame.artist
-                || self.frame.weight != frame.weight
-                || self.frame.subtitle_weight != frame.subtitle_weight
-                || self.frame.upcoming_weight != frame.upcoming_weight
-                || self.frame.scale != frame.scale)
+            && self.frame.needs_mask(&frame)
         {
             shader.update(&frame);
         }
@@ -115,7 +94,7 @@ impl Lyrics {
 }
 impl Render for Lyrics {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = classic::draw(self, window);
+        let content = draw(self, window);
         let ready = self.image.is_some() && !self.frame.lines.is_empty();
         if !ready && !self.frame.lines.is_empty() {
             cx.quit();
@@ -168,7 +147,7 @@ fn main() {
         }
     });
     Application::new().run(move |cx: &mut App| {
-        let Some(shader) = aurora::Aurora::new() else {
+        let Some(shader) = aurora::Aurora::new(false) else {
             eprintln!("Metal surface initialization failed");
             cx.quit();
             return;

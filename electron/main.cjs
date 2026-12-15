@@ -6814,8 +6814,8 @@ ipcMain.on('wallpaper-hit-regions', (event, rects) => {
   syncMacWallpaperHitPanels();
 });
 
-if (!app.isPackaged && process.platform === 'darwin' && process.env.FOLIA_GPUI === '1') {
-  const lyrics = require('../native/gpui/bridge.cjs').createBridge((active, stopped = false) => {
+if (!app.isPackaged && process.platform === 'darwin' && ['1', 'window'].includes(process.env.FOLIA_GPUI)) {
+  const report = (active, stopped = false) => {
     if (nativeLyricsActive !== active) {
       nativeLyricsActive = active;
       backgroundThrottling.refresh();
@@ -6823,7 +6823,12 @@ if (!app.isPackaged && process.platform === 'darwin' && process.env.FOLIA_GPUI =
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send('gpui-lyrics-active', active, stopped);
     }
-  });
+  };
+  const lyrics = process.env.FOLIA_GPUI === 'window'
+    ? require('../native/gpui/bridge.cjs').createBridge(report)
+    : require('../native/gpui/embedded.cjs').createEmbedded(report,
+      () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.mainFrame : null,
+      require('electron').sharedTexture);
   ipcMain.on('gpui-lines', (event, frame) => {
     if (!isTrustedMainWindowContents(event.sender)) return;
     lyrics.send(frame);

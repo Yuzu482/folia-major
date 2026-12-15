@@ -1,5 +1,69 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 
+const embedded = process.platform === 'darwin' && process.env.FOLIA_GPUI === '1';
+let textureToken;
+let nativeActive = false;
+let nativeStopped = false;
+let deadline;
+function cancelDeadline() {
+    clearTimeout(deadline);
+    deadline = undefined;
+}
+let displayed = 0;
+const nativeListeners = new Set();
+function setNativeActive(active, stopped = false) {
+    if (stopped) {
+        textureToken = undefined;
+        nativeStopped = true;
+        cancelDeadline();
+    }
+    if (active === nativeActive && !stopped) return;
+    nativeActive = active;
+    for (const listener of nativeListeners) listener(active, stopped);
+}
+if (embedded && require('electron').sharedTexture) {
+    // One capture listener also covers replacement canvases after navigation.
+    document.addEventListener('contextlost', event => {
+        if (event.target?.matches?.('canvas[data-native-lyrics]')) setNativeActive(false);
+    }, true);
+    require('electron').sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }, token, serial) => {
+        let video;
+        try {
+            if (!textureToken || token !== textureToken || serial <= displayed) return;
+            const canvas = document.querySelector('canvas[data-native-lyrics]');
+            const ctx = canvas?.getContext('2d', { alpha: false });
+            if (!ctx || ctx.isContextLost()) return setNativeActive(false);
+            video = importedSharedTexture.getVideoFrame();
+            ctx.drawImage(video, 0, 0);
+            displayed = serial;
+            cancelDeadline();
+            setNativeActive(true);
+        } catch {
+            setNativeActive(false);
+        } finally {
+            video?.close();
+            importedSharedTexture.release();
+        }
+    });
+}
+function sendNativeLyrics(frame) {
+    if (nativeStopped) return;
+    if (!embedded) return ipcRenderer.send('gpui-lines', frame);
+    if (!frame.lines.length) {
+        textureToken = undefined;
+        cancelDeadline();
+        setNativeActive(false);
+    } else {
+        if (!textureToken || frame.newScene || !frame.playing) textureToken = crypto.randomUUID();
+        deadline ??= setTimeout(() => {
+            deadline = undefined;
+            setNativeActive(false);
+        }, 500);
+    }
+    ipcRenderer.send('gpui-lines', { ...frame, token: textureToken });
+}
+ipcRenderer.on('gpui-lyrics-active', (_event, active, stopped) => setNativeActive(active === true, stopped === true));
+
 contextBridge.exposeInMainWorld('electron', {
     webUtils: {
       // File.path was removed in modern Electron; this is the supported way to
@@ -149,12 +213,13 @@ contextBridge.exposeInMainWorld('electron', {
     },
     setWallpaperHitRegions: (rects) => ipcRenderer.send('wallpaper-hit-regions', rects),
     setPlaybackDisplaySleepBlockingActive: (active) => ipcRenderer.invoke('playback-display-sleep-set-active', active),
-    sendNativeLyrics: process.platform === 'darwin' && process.env.FOLIA_GPUI === '1'
-        ? (frame) => ipcRenderer.send('gpui-lines', frame) : undefined,
+    embeddedLyrics: embedded,
+    sendNativeLyrics: process.platform === 'darwin' && ['1', 'window'].includes(process.env.FOLIA_GPUI)
+        ? sendNativeLyrics : undefined,
     onNativeLyricsActive: (callback) => {
-        const listener = (_event, active, stopped) => callback(active === true, stopped === true);
-        ipcRenderer.on('gpui-lyrics-active', listener);
-        return () => ipcRenderer.removeListener('gpui-lyrics-active', listener);
+        nativeListeners.add(callback);
+        callback(nativeActive, nativeStopped);
+        return () => { nativeListeners.delete(callback); };
     },
     getBackgroundThrottlingState: () => ipcRenderer.invoke('background-throttling-get'),
     onBackgroundThrottlingChanged: (callback) => {

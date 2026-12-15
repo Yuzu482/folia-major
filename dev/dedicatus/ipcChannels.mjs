@@ -12,7 +12,7 @@
 
 /** @type {Record<string, { level: 'any' | 'first-party', why: string }>} */
 export const IPC_CHANNELS = {
-    'gpui-lines': { level: 'first-party', why: '开发版主窗口向本地原生歌词窗口传当前可见行' },
+    'gpui-lines': { level: 'first-party', why: '开发版主窗口向本地原生歌词渲染器传可见行和音频信号' },
     'ai-list-models': { level: 'first-party', why: '现状：有来源校验' },
     'ai-test-connection': { level: 'first-party', why: '现状：有来源校验' },
     'app-quit': { level: 'first-party', why: '现状：有来源校验' },
