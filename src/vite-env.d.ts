@@ -865,6 +865,7 @@ declare global {
       setWallpaperHitRegions?: (rects: Array<{ left: number; top: number; width: number; height: number }>) => void;
       onNativeLyricsActive?: (callback: (active: boolean, stopped: boolean) => void) => () => void;
       embeddedLyrics?: boolean;
+      getNativeLyricMask?: (frame: unknown) => Promise<Uint8Array | null>;
       sendNativeLyrics?: (frame: unknown) => void;
       setPlaybackDisplaySleepBlockingActive: (active: boolean) => Promise<boolean>;
       /**

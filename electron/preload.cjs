@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 
-const embedded = process.platform === 'darwin' && process.env.FOLIA_GPUI === '1';
+const cachedLyrics = process.platform === 'darwin' && process.env.FOLIA_GPUI === '1';
+const embedded = process.platform === 'darwin' && process.env.FOLIA_GPUI === 'surface';
 let textureToken;
 let nativeActive = false;
 let nativeStopped = false;
@@ -213,8 +214,9 @@ contextBridge.exposeInMainWorld('electron', {
     },
     setWallpaperHitRegions: (rects) => ipcRenderer.send('wallpaper-hit-regions', rects),
     setPlaybackDisplaySleepBlockingActive: (active) => ipcRenderer.invoke('playback-display-sleep-set-active', active),
-    embeddedLyrics: embedded,
-    sendNativeLyrics: process.platform === 'darwin' && ['1', 'window'].includes(process.env.FOLIA_GPUI)
+    embeddedLyrics: embedded || cachedLyrics,
+    getNativeLyricMask: cachedLyrics ? frame => ipcRenderer.invoke('gpui-mask', frame) : undefined,
+    sendNativeLyrics: process.platform === 'darwin' && ['surface', 'window'].includes(process.env.FOLIA_GPUI)
         ? sendNativeLyrics : undefined,
     onNativeLyricsActive: (callback) => {
         nativeListeners.add(callback);

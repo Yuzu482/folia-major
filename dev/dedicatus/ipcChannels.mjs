@@ -12,6 +12,7 @@
 
 /** @type {Record<string, { level: 'any' | 'first-party', why: string }>} */
 export const IPC_CHANNELS = {
+    'gpui-mask': { level: 'first-party', why: '开发版播放页按排版变化请求 Core Text 字形覆盖率和逐字索引' },
     'gpui-lines': { level: 'first-party', why: '开发版主窗口向本地原生歌词渲染器传可见行和音频信号' },
     'ai-list-models': { level: 'first-party', why: '现状：有来源校验' },
     'ai-test-connection': { level: 'first-party', why: '现状：有来源校验' },

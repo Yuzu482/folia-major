@@ -70,7 +70,7 @@ function setup() {
         ipcRenderer: Object.assign(ipc, { send: (_: string, frame: Frame) => bridge.send(frame) }),
     };
     const ctx = { isContextLost: () => false, drawImage: () => { state.draws++; } };
-    preloadCode(() => electron, { platform: 'darwin', env: { FOLIA_GPUI: '1' } },
+    preloadCode(() => electron, { platform: 'darwin', env: { FOLIA_GPUI: 'surface' } },
         { addEventListener() {}, querySelector: () => ({ getContext: () => ctx }) },
         (fn: () => void) => { deadline = fn; return 1; }, () => { deadline = undefined; },
         { randomUUID: () => String(++state.generation) });

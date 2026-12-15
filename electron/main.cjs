@@ -5936,6 +5936,7 @@ function createWindow(options = {}) {
       ...(useWallpaperGeometry ? { movable: false } : {}),
       show: showImmediately && !deferShowForDesktopSizing,
       webPreferences: {
+        ...(!app.isPackaged && process.env.FOLIA_BENCH_FPS === '60' ? { offscreen: true } : {}),
         preload: path.join(__dirname, 'preload.cjs'),
         nodeIntegration: false,
         contextIsolation: true,
@@ -5949,6 +5950,10 @@ function createWindow(options = {}) {
     console.error('[Wallpaper] Failed to create main window', error);
     wallpaperWatchdog.handleWindowBuildFailure();
     throw error;
+  }
+  if (win.webContents.isOffscreen()) {
+    win.webContents.setFrameRate(60);
+    win.webContents.on('paint', event => event.texture?.release());
   }
   win.__wallpaperWindowTransparent = useTransparentWindow;
   // 这个窗口是不是带着系统红绿灯建的：设置改了要到下次建窗才生效，渲染层和解锁热区都按窗口实际的样子来。
@@ -6814,7 +6819,13 @@ ipcMain.on('wallpaper-hit-regions', (event, rects) => {
   syncMacWallpaperHitPanels();
 });
 
-if (!app.isPackaged && process.platform === 'darwin' && ['1', 'window'].includes(process.env.FOLIA_GPUI)) {
+if (!app.isPackaged && process.platform === 'darwin' && process.env.FOLIA_GPUI === '1') {
+  ipcMain.handle('gpui-mask', (event, frame) => {
+    if (!isTrustedMainWindowContents(event.sender)) return null;
+    return require('../native/gpui/mask.cjs').renderMask(frame);
+  });
+}
+if (!app.isPackaged && process.platform === 'darwin' && ['surface', 'window'].includes(process.env.FOLIA_GPUI)) {
   const report = (active, stopped = false) => {
     if (nativeLyricsActive !== active) {
       nativeLyricsActive = active;

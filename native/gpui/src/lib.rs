@@ -35,9 +35,9 @@ pub struct Frame {
     pub scale: f32,
     #[serde(default)]
     pub weight: u16,
-    #[serde(default)]
+    #[serde(default, alias = "subtitleWeight")]
     pub subtitle_weight: u16,
-    #[serde(default)]
+    #[serde(default, alias = "upcomingWeight")]
     pub upcoming_weight: u16,
 }
 impl Frame {
@@ -62,3 +62,13 @@ impl Frame {
     }
 }
 mod embedded;
+
+#[test]
+fn reads_renderer_font_weights() {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../demo.json")).unwrap();
+    json["subtitleWeight"] = 500.into();
+    json["upcomingWeight"] = 400.into();
+    let frame: Frame = serde_json::from_value(json).unwrap();
+    assert_eq!((frame.subtitle_weight, frame.upcoming_weight), (500, 400));
+}

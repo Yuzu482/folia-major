@@ -11,6 +11,11 @@
 /** @type {FormalModelEntry[]} */
 export const FORMAL_MODELS = [
     {
+        module: 'src/components/app/presentation/cachedLyrics.ts',
+        model: 'test/formal/cachedLyrics.model.test.ts',
+        invariants: '同时最多一次字形请求，过期结果不绘制，停止后没有回调，解除冻结后显示最新布局',
+    },
+    {
         module: 'native/gpui/embedded.cjs',
         model: 'test/formal/gpuiEmbedded.model.test.ts',
         invariants: '切换场景或停止后拒绝旧纹理，至多占用三个缓冲区，停止后归还所有租用的缓冲区',

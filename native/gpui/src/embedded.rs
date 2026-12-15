@@ -107,3 +107,52 @@ fn leased_surfaces_are_distinct_and_not_recycled_until_released() {
     folia_release(0);
     folia_release(1);
 }
+
+/// Rasterize coverage and word IDs once, without creating a presentation surface.
+///
+/// # Safety
+/// Both buffers must remain live and disjoint for the call. The caller supplies
+/// len readable JSON bytes and exactly 1200 * 800 * 2 writable output bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn folia_mask(
+    data: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+) -> bool {
+    if data.is_null() || out.is_null() || len > 4 * 1024 * 1024 || capacity != 1200 * 800 * 2 {
+        return false;
+    }
+    std::panic::catch_unwind(|| {
+        objc::rc::autoreleasepool(|| {
+            let json = unsafe { std::slice::from_raw_parts(data, len) };
+            let Ok(frame) = serde_json::from_slice::<Frame>(json) else {
+                return false;
+            };
+            if frame.lines.is_empty() {
+                return false;
+            }
+            let bytes = super::classic::mask(&frame);
+            if bytes.len() != capacity {
+                return false;
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, capacity);
+            }
+            true
+        })
+    })
+    .unwrap_or(false)
+}
+
+#[test]
+fn exported_mask_matches_the_metal_source() {
+    let demo = include_bytes!("../demo.json");
+    let mut out = vec![0u8; 1200 * 800 * 2];
+    let mut render =
+        |size| unsafe { folia_mask(demo.as_ptr(), demo.len(), out.as_mut_ptr(), size) };
+    assert!(!render(1));
+    assert!(render(1200 * 800 * 2));
+    let frame = serde_json::from_slice(demo).unwrap();
+    assert!(out == super::classic::mask(&frame));
+}
